@@ -1,0 +1,40 @@
+name: Package Windows release
+on: workflow_dispatch
+permissions:
+  contents: write
+jobs:
+  package:
+    runs-on: windows-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Test and build
+        run: |
+          cargo test --release --locked
+          if ($LASTEXITCODE) { exit 1 }
+          cargo build --release --locked
+      - name: Prepare verified dependencies
+        run: |
+          New-Item -ItemType Directory dist
+          Copy-Item target/release/SoundDrop.exe dist/
+          function Receive-VerifiedFile($url, $file, $digest) {
+            Invoke-WebRequest $url -OutFile $file
+            if ((Get-FileHash $file).Hash -ne $digest) { throw "Checksum mismatch for $file" }
+          }
+          Receive-VerifiedFile 'https://github.com/yt-dlp/yt-dlp/releases/download/2026.12.12/yt-dlp.exe' dist/yt-dlp.exe 4ECF269CF8D492DF9A1E5C8B52658A2B531BB18CB7739045229707FA3D8C76B6
+          Receive-VerifiedFile 'https://registry.npmjs.org/@ffmpeg-installer/win32-x64/-/win32-x64-4.1.0.tgz' ffmpeg.tgz 2AA313BE3585994D710197BC4196F5FCBB6A1469BE1013B24D200E45D773592F
+          Receive-VerifiedFile 'https://registry.npmjs.org/@ffprobe-installer/win32-x64/-/win32-x64-5.1.0.tgz' ffprobe.tgz 97992B5E3B651C7DF625831FD369EECC5EC0E9532AC98921138B1C4FBC8DE96E
+          Receive-VerifiedFile 'https://registry.npmjs.org/@deno/win32-x64/-/win32-x64-2.9.9.tgz' deno.tgz D1A9D1A73FB56C89E2BCD41B7DE547A097452BC8A03F25969D1D76C74222010E
+          foreach ($tool in 'ffmpeg','ffprobe','deno') {
+            tar -xf "$tool.tgz" -C dist --strip-components 1 "package/$tool.exe"
+            if ($LASTEXITCODE) { exit 1 }
+          }
+          Copy-Item README.md dist/
+          Compress-Archive dist/* SoundDrop-1.0.0-windows-x64.zip
+          Get-FileHash SoundDrop-1.0.0-windows-x64.zip
+      - name: Upload to release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh release upload v1.0.0 SoundDrop-1.0.0-windows-x64.zip
